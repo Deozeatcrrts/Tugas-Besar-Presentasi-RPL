@@ -148,22 +148,29 @@ async function handleLogin(e) {
 
     const btn = document.getElementById('login-submit-btn');
     btn.disabled = true;
-    try {
+   try {
       // 1. Login ke Firebase Auth
       const userCredential = await window.fbLogin(username, password);
       const uid = userCredential.user.uid;
 
-      // 2. Ambil profil & role dari Realtime Database (jika tersedia)
-      const profile = window.fbGetUserProfile ? await window.fbGetUserProfile(uid) : null;
+      // 2. Ambil profil dari Realtime Database (dipisah agar tidak membatalkan login jika RTDB error)
+      let profile = null;
+      try {
+        if (window.fbGetUserProfile) {
+          profile = await window.fbGetUserProfile(uid);
+        }
+      } catch (dbErr) {
+        console.error('Gagal baca profil RTDB:', dbErr);
+      }
 
-      // 3. Ubah role menjadi HURUF BESAR dan simpan ke properti `peran`
+      // 3. Samakan nama properti dengan NAV_CONFIG (huruf besar)
       const rawRole = (profile?.role || profile?.peran || 'NASABAH').toUpperCase();
 
       const userData = {
         uid: uid,
         username: profile?.username || username,
         nama: profile?.nama || username,
-        peran: rawRole, // <--- INI yang dicari oleh NAV_CONFIG & showApp()!
+        peran: rawRole,
         noRekening: profile?.noRekening || '',
         email: userCredential.user.email
       };
@@ -171,14 +178,15 @@ async function handleLogin(e) {
       Utils.toast(`Selamat datang, ${userData.nama}!`, 'success');
       showApp(userData);
     } catch (err) {
-      alertBox.textContent = 'Username atau password salah';
+      console.error('Error login:', err);
+      // Tampilkan pesan error asli, bukan selalu "Username atau password salah"
+      alertBox.textContent = err.code || err.message || 'Username atau password salah';
       alertBox.classList.remove('hidden');
       document.getElementById('login-password').value = '';
       document.getElementById('login-password').focus();
     } finally {
       btn.disabled = false;
     }
-  }
 
   async function handleLogout() {
     try {
