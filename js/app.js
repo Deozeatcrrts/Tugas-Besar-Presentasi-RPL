@@ -22,8 +22,9 @@ const App = (() => {
       { id: 'nasabah', label: 'Data Nasabah', short: 'Nasabah', icon: 'users', render: CommonUI.renderKelolaNasabah },
       { id: 'daftar-harga', label: 'Daftar Harga', short: 'Harga', icon: 'leaf', render: NasabahPages.renderDaftarHarga }
     ],
-    NASABAH: [
+NASABAH: [
       { id: 'dashboard', label: 'Dashboard', short: 'Home', icon: 'dashboard', render: NasabahPages.renderDashboard },
+      { id: 'jual-sampah', label: 'Jual Sampah', short: 'Jual', icon: 'sell', render: NasabahPages.renderJualSampah },
       { id: 'ajukan-penarikan', label: 'Ajukan Penarikan', short: 'Tarik', icon: 'withdraw', render: NasabahPages.renderAjukanPenarikan },
       { id: 'riwayat', label: 'Saldo & Riwayat', short: 'Riwayat', icon: 'history', render: NasabahPages.renderRiwayat },
       { id: 'daftar-harga', label: 'Daftar Harga', short: 'Harga', icon: 'leaf', render: NasabahPages.renderDaftarHarga }
