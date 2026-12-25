@@ -3,13 +3,14 @@
 const App = (() => {
   let currentUser = null;
   let currentRoute = 'dashboard';
-  let pendingBadgeCount = 0;
+  let badgeCounts = { pengajuan: 0, penarikan: 0 };
 
   const NAV_CONFIG = {
     ADMIN: [
       { id: 'dashboard', label: 'Dashboard', short: 'Home', icon: 'dashboard', render: AdminPages.renderDashboard },
       { id: 'nasabah', label: 'Data Nasabah', short: 'Nasabah', icon: 'users', render: CommonUI.renderKelolaNasabah },
       { id: 'jenis-sampah', label: 'Jenis Sampah & Harga', short: 'Jenis', icon: 'leaf', render: AdminPages.renderJenisSampah },
+      { id: 'pengajuan-audit', label: 'Pengajuan Jual Nasabah', short: 'Pengajuan', icon: 'deposit', render: (c) => PetugasPages.renderPengajuanJual(c, true) },
       { id: 'penjualan', label: 'Penjualan Sampah', short: 'Jual', icon: 'sell', render: AdminPages.renderPenjualan },
       { id: 'laporan', label: 'Laporan', short: 'Laporan', icon: 'report', render: AdminPages.renderLaporan },
       { id: 'riwayat-setoran', label: 'Riwayat Setoran', short: 'Setoran', icon: 'history', render: PetugasPages.renderRiwayatSetoran },
@@ -18,7 +19,8 @@ const App = (() => {
     PETUGAS: [
       { id: 'dashboard', label: 'Dashboard', short: 'Home', icon: 'dashboard', render: PetugasPages.renderDashboard },
       { id: 'setoran', label: 'Catat Setoran', short: 'Setor', icon: 'deposit', render: PetugasPages.renderSetoran },
-      { id: 'penarikan', label: 'Proses Penarikan', short: 'Tarik', icon: 'withdraw', render: (c) => PetugasPages.renderProsesPenarikan(c, false), badge: true },
+      { id: 'pengajuan-jual', label: 'Pengajuan Jual', short: 'Ajuan', icon: 'sell', render: (c) => PetugasPages.renderPengajuanJual(c, false), badge: 'pengajuan' },
+      { id: 'penarikan', label: 'Proses Penarikan', short: 'Tarik', icon: 'withdraw', render: (c) => PetugasPages.renderProsesPenarikan(c, false), badge: 'penarikan' },
       { id: 'nasabah', label: 'Data Nasabah', short: 'Nasabah', icon: 'users', render: CommonUI.renderKelolaNasabah },
       { id: 'daftar-harga', label: 'Daftar Harga', short: 'Harga', icon: 'leaf', render: NasabahPages.renderDaftarHarga }
     ],
@@ -78,7 +80,7 @@ NASABAH: [
       <button type="button" class="nav-item ${m.id === currentRoute ? 'active' : ''}" data-route="${m.id}">
         ${CommonUI.Icons[m.icon] || ''}
         <span>${Utils.esc(m.label)}</span>
-        ${m.badge && pendingBadgeCount > 0 ? `<span class="nav-badge">${pendingBadgeCount}</span>` : ''}
+        ${m.badge && badgeCounts[m.badge] > 0 ? `<span class="nav-badge">${badgeCounts[m.badge]}</span>` : ''}
       </button>
     `).join('');
 
@@ -115,7 +117,10 @@ NASABAH: [
     if (!currentUser || currentUser.peran !== 'PETUGAS') return;
     try {
       const res = await API.get('/api/dashboard', { loading: false });
-      pendingBadgeCount = res.data.penarikanMenungguCount || 0;
+      badgeCounts = {
+        pengajuan: res.data.pengajuanMenungguCount || 0,
+        penarikan: res.data.penarikanMenungguCount || 0
+      };
       renderNav();
     } catch (_) {
       // Ignore badge errors silently
