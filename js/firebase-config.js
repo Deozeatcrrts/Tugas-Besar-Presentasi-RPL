@@ -8,7 +8,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 
 const firebaseConfig = {
-  apiKey: "AISzaSyCOlG75exEbk1vJjx4AqWxQOKDGSL5iTTQ",
+  apiKey: "AIzaSyCOlG75exEbk1vJjx4AqWxQOKDGSL5iTTQ",
   authDomain: "tugas-kelompok-rpl.firebaseapp.com",
   databaseURL: "https://tugas-kelompok-rpl-default-rtdb.asia-southeast1.firebasedatabase.app",
   projectId: "tugas-kelompok-rpl",
