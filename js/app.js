@@ -207,11 +207,7 @@ async function handleLogin(e) {
         document.getElementById('login-alert').classList.add('hidden');
       });
     });
-
-    try {
-      const res = await API.get('/api/auth/me', { ignoreAuthRedirect: true, loading: false });
-      showApp(res.data);
-    } catch (_) {
+    
       showLogin('');
     }
   }
