@@ -348,5 +348,5 @@ const NasabahPages = (() => {
     }
   }
 
-  return { renderDashboard, renderAjukanPenarikan, renderRiwayat, renderDaftarHarga };
+  return { renderDashboard, renderJualSampah, renderAjukanPenarikan, renderRiwayat, renderDaftarHarga };
 })();
