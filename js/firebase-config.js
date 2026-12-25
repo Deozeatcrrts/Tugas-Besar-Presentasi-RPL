@@ -9,7 +9,10 @@ import {
 import {
   getDatabase,
   ref,
-  get
+  get,
+  set,
+  update,
+  remove
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
 
 const firebaseConfig = {
@@ -28,6 +31,10 @@ const analytics = getAnalytics(app);
 const auth = getAuth(app);
 const db = getDatabase(app);
 
+// Instance sekunder khusus membuat akun nasabah baru agar sesi Admin/Petugas tidak ter-logout
+const secondaryApp = initializeApp(firebaseConfig, "secondary");
+const secondaryAuth = getAuth(secondaryApp);
+
 // Ubah username menjadi email fiktif otomatis
 function toEmail(username) {
   return `${username.trim().toLowerCase()}@kelompokrpl.com`;
@@ -36,11 +43,35 @@ function toEmail(username) {
 // Fungsi global agar bisa dipanggil dari api.js / app.js
 window.firebaseAuth = auth;
 window.firebaseDb = db;
+window.fbRtdb = {
+  ref: (path) => ref(db, path),
+  get,
+  set,
+  update,
+  remove
+};
+
 window.fbLogin = (username, password) =>
   signInWithEmailAndPassword(auth, toEmail(username), password);
+
 window.fbRegister = (username, password) =>
   createUserWithEmailAndPassword(auth, toEmail(username), password);
+
+window.fbCreateAuthUser = async (username, password) => {
+  try {
+    const cred = await createUserWithEmailAndPassword(
+      secondaryAuth,
+      toEmail(username),
+      password
+    );
+    return cred.user.uid;
+  } finally {
+    await signOut(secondaryAuth).catch(() => {});
+  }
+};
+
 window.fbLogout = () => signOut(auth);
+
 window.fbGetUserProfile = async (uid) => {
   const snapshot = await get(ref(db, `users/${uid}`));
   return snapshot.exists() ? snapshot.val() : null;
