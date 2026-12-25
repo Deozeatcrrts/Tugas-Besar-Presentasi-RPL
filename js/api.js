@@ -127,7 +127,6 @@ const API = (() => {
     }
   }
 
-  // Otomatis sinkron akun Nasabah yang ada di node users agar langsung punya data di node nasabah
   async function syncNasabahMap(rtdb) {
     if (syncPromise) return syncPromise;
     syncPromise = (async () => {
@@ -190,7 +189,6 @@ const API = (() => {
     );
     if (found) return found;
 
-    // Fallback bila node users belum tercatat namun login sebagai nasabah
     const rek = ctx.noRekening || getNextNoRekening(list);
     const record = {
       noRekening: rek,
@@ -218,12 +216,13 @@ const API = (() => {
 
     // ─── DASHBOARD ────────────────────────────────────────────────
     if (method === 'GET' && pathname === '/api/dashboard') {
-      const [nasabahMap, jenisRaw, setoranRaw, penjualanRaw, penarikanRaw] = await Promise.all([
+      const [nasabahMap, jenisRaw, setoranRaw, penjualanRaw, penarikanRaw, pengajuanRaw] = await Promise.all([
         syncNasabahMap(rtdb),
         readNode(rtdb, 'jenis_sampah'),
         readNode(rtdb, 'setoran'),
         readNode(rtdb, 'penjualan'),
-        readNode(rtdb, 'penarikan')
+        readNode(rtdb, 'penarikan'),
+        readNode(rtdb, 'pengajuan_setoran')
       ]);
 
       const nasabahList = asArray(nasabahMap);
@@ -231,6 +230,7 @@ const API = (() => {
       const setoranList = asArray(setoranRaw).sort((a, b) => toNum(b.idSetoran) - toNum(a.idSetoran));
       const penjualanList = asArray(penjualanRaw).sort((a, b) => toNum(b.idPenjualan) - toNum(a.idPenjualan));
       const penarikanList = asArray(penarikanRaw).sort((a, b) => toNum(b.idPenarikan) - toNum(a.idPenarikan));
+      const pengajuanList = asArray(pengajuanRaw).sort((a, b) => toNum(b.idPengajuan) - toNum(a.idPengajuan));
 
       if (ctx.peran === 'ADMIN') {
         const setoranBulan = setoranList.filter((s) => String(s.tanggal || '').startsWith(monthPrefix));
@@ -248,6 +248,7 @@ const API = (() => {
           penjualanBulanIniNilai: penjualanBulan.reduce((sum, p) => sum + toNum(p.totalHarga), 0),
           penjualanBulanIniGram: penjualanBulan.reduce((sum, p) => sum + toNum(p.beratGram), 0),
           penarikanMenungguCount: penarikanMenunggu.length,
+          pengajuanMenungguCount: pengajuanList.filter((p) => p.status === 'Menunggu').length,
           stokList: jenisList,
           recentSetoran: setoranList.slice(0, 5)
         });
@@ -256,10 +257,14 @@ const API = (() => {
       if (ctx.peran === 'PETUGAS') {
         const setoranHari = setoranList.filter((s) => s.tanggal === today);
         const penarikanMenunggu = penarikanList.filter((p) => p.status === 'Menunggu');
+        const pengajuanMenunggu = pengajuanList.filter((p) => p.status === 'Menunggu');
 
         return ok({
           penarikanMenungguCount: penarikanMenunggu.length,
           penarikanMenungguNominal: penarikanMenunggu.reduce((sum, p) => sum + toNum(p.jumlah), 0),
+          pengajuanMenungguCount: pengajuanMenunggu.length,
+          pengajuanMenungguEstimasiNilai: pengajuanMenunggu.reduce((sum, p) => sum + toNum(p.estimasiNilai), 0),
+          pendingPengajuan: pengajuanMenunggu.slice(0, 5),
           setoranHariIniCount: setoranHari.length,
           setoranHariIniGram: setoranHari.reduce((sum, s) => sum + toNum(s.beratGram), 0),
           setoranHariIniNilai: setoranHari.reduce((sum, s) => sum + toNum(s.nilaiSetoran), 0),
@@ -278,14 +283,20 @@ const API = (() => {
       const myPenarikan = penarikanList.filter((p) => p.noRekening === myNasabah.noRekening);
       const menunggu = myPenarikan.filter((p) => p.status === 'Menunggu');
       const disetujui = myPenarikan.filter((p) => p.status === 'Disetujui');
+      const myPengajuan = pengajuanList.filter((p) => p.noRekening === myNasabah.noRekening);
+      const pengajuanMenunggu = myPengajuan.filter((p) => p.status === 'Menunggu');
 
       return ok({
         saldo: toNum(myNasabah.saldo),
         noRekening: myNasabah.noRekening,
         nama: myNasabah.nama,
+        alamat: myNasabah.alamat || '',
         totalSetoranNilai: mySetoran.reduce((sum, s) => sum + toNum(s.nilaiSetoran), 0),
         totalSetoranCount: mySetoran.length,
         totalSetoranGram: mySetoran.reduce((sum, s) => sum + toNum(s.beratGram), 0),
+        pengajuanMenungguCount: pengajuanMenunggu.length,
+        pengajuanMenungguEstimasiNilai: pengajuanMenunggu.reduce((sum, p) => sum + toNum(p.estimasiNilai), 0),
+        recentPengajuan: myPengajuan.slice(0, 5),
         penarikanMenungguCount: menunggu.length,
         penarikanMenungguNominal: menunggu.reduce((sum, p) => sum + toNum(p.jumlah), 0),
         penarikanDisetujuiNilai: disetujui.reduce((sum, p) => sum + toNum(p.jumlah), 0),
@@ -764,13 +775,199 @@ const API = (() => {
       return ok({ ...p, ...updated }, 'Pengajuan penarikan ditolak. Saldo nasabah tidak berubah.');
     }
 
+    // ─── PENGAJUAN JUAL SAMPAH (NASABAH) ──────────────────────────
+    if (method === 'GET' && pathname === '/api/pengajuan-setoran') {
+      requireRoles(ctx, ['ADMIN', 'PETUGAS', 'NASABAH']);
+      const statusFilter = (sp.get('status') || '').trim();
+      const q = (sp.get('q') || '').trim().toLowerCase();
+
+      let list = asArray(await readNode(rtdb, 'pengajuan_setoran'))
+        .sort((a, b) => toNum(b.idPengajuan) - toNum(a.idPengajuan));
+
+      if (ctx.peran === 'NASABAH') {
+        const myNasabah = await resolveCurrentNasabah(rtdb, ctx);
+        list = list.filter((p) => p.noRekening === myNasabah.noRekening);
+      }
+      if (statusFilter) {
+        list = list.filter((p) => p.status === statusFilter);
+      }
+      if (q) {
+        list = list.filter(
+          (p) =>
+            String(p.namaNasabah || '').toLowerCase().includes(q) ||
+            String(p.noRekening || '').toLowerCase().includes(q) ||
+            String(p.namaJenis || '').toLowerCase().includes(q) ||
+            String(p.metode || '').toLowerCase().includes(q) ||
+            String(p.idPengajuan || '').includes(q)
+        );
+      }
+      return ok(paginate(list, sp.get('page'), sp.get('limit'), false));
+    }
+
+    if (method === 'POST' && pathname === '/api/pengajuan-setoran') {
+      requireRoles(ctx, ['NASABAH']);
+      const idJenis = toNum(body?.idJenis);
+      const estimasiBeratGram = Math.round(toNum(body?.estimasiBeratGram));
+      const metode = body?.metode === 'Jemput' ? 'Jemput' : 'Antar';
+      const catatan = String(body?.catatan || '').trim();
+
+      if (idJenis <= 0) throw makeError('Pilih jenis sampah terlebih dahulu.');
+      if (estimasiBeratGram <= 0) throw makeError('Perkiraan berat harus lebih dari 0 kg.');
+
+      const myNasabah = await resolveCurrentNasabah(rtdb, ctx);
+      const alamat = metode === 'Jemput'
+        ? String(body?.alamat || myNasabah.alamat || '').trim()
+        : '';
+      if (metode === 'Jemput' && !alamat) {
+        throw makeError('Alamat penjemputan wajib diisi untuk metode Minta Dijemput.');
+      }
+
+      const [jenis, pengajuanRaw] = await Promise.all([
+        readNode(rtdb, `jenis_sampah/${idJenis}`),
+        readNode(rtdb, 'pengajuan_setoran')
+      ]);
+      if (!jenis) throw makeError('Jenis sampah tidak ditemukan.', 404);
+
+      const hargaPerKgEstimasi = Math.round(toNum(jenis.hargaPerKg));
+      const estimasiNilai = calcNilai(estimasiBeratGram, hargaPerKgEstimasi);
+      const idPengajuan = getNextNumericId(asArray(pengajuanRaw), 'idPengajuan');
+
+      const record = {
+        idPengajuan,
+        tanggalAjuan: today,
+        createdAt: Date.now(),
+        noRekening: myNasabah.noRekening,
+        namaNasabah: myNasabah.nama,
+        idJenis,
+        namaJenis: jenis.namaJenis,
+        kategori: jenis.kategori || '',
+        hargaPerKgEstimasi,
+        estimasiBeratGram,
+        estimasiNilai,
+        metode,
+        alamat,
+        catatan,
+        status: 'Menunggu',
+        beratAktualGram: null,
+        hargaPerKgAktual: null,
+        nilaiAkhir: null,
+        idSetoran: null,
+        tanggalProses: null,
+        namaPetugas: null,
+        catatanPetugas: ''
+      };
+
+      await rtdb.set(rtdb.ref(`pengajuan_setoran/${idPengajuan}`), record);
+      return ok(record, `Pengajuan jual sampah #${idPengajuan} berhasil dikirim.`);
+    }
+
+    const pengajuanDelMatch = pathname.match(/^\/api\/pengajuan-setoran\/([^/]+)$/);
+    if (method === 'DELETE' && pengajuanDelMatch) {
+      requireRoles(ctx, ['NASABAH']);
+      const id = toNum(decodeURIComponent(pengajuanDelMatch[1]));
+      const p = await readNode(rtdb, `pengajuan_setoran/${id}`);
+      if (!p) throw makeError('Pengajuan tidak ditemukan.', 404);
+
+      const myNasabah = await resolveCurrentNasabah(rtdb, ctx);
+      if (p.noRekening !== myNasabah.noRekening) {
+        throw makeError('Anda tidak berhak membatalkan pengajuan ini.', 403);
+      }
+      if (p.status !== 'Menunggu') {
+        throw makeError(`Pengajuan sudah berstatus "${p.status}" dan tidak dapat dibatalkan.`);
+      }
+      await rtdb.remove(rtdb.ref(`pengajuan_setoran/${id}`));
+      return ok(null, `Pengajuan #${id} berhasil dibatalkan.`);
+    }
+
+    const pengajuanActionMatch = pathname.match(/^\/api\/pengajuan-setoran\/([^/]+)\/(setujui|tolak)$/);
+    if (method === 'POST' && pengajuanActionMatch) {
+      requireRoles(ctx, ['PETUGAS', 'ADMIN']);
+      const id = toNum(decodeURIComponent(pengajuanActionMatch[1]));
+      const action = pengajuanActionMatch[2];
+      const catatanPetugas = String(body?.catatanPetugas || '').trim();
+
+      const p = await readNode(rtdb, `pengajuan_setoran/${id}`);
+      if (!p) throw makeError('Data pengajuan jual sampah tidak ditemukan.', 404);
+      if (p.status !== 'Menunggu') {
+        throw makeError(`Pengajuan ini sudah diproses dengan status "${p.status}".`);
+      }
+
+      if (action === 'setujui') {
+        const beratAktualGram = Math.round(toNum(body?.beratGram) || toNum(p.estimasiBeratGram));
+        if (beratAktualGram <= 0) throw makeError('Berat aktual harus lebih dari 0 kg.');
+
+        const [nasabah, jenis, setoranRaw] = await Promise.all([
+          readNode(rtdb, `nasabah/${p.noRekening}`),
+          readNode(rtdb, `jenis_sampah/${p.idJenis}`),
+          readNode(rtdb, 'setoran')
+        ]);
+        if (!nasabah) throw makeError('Data nasabah tidak ditemukan.', 404);
+        if (!jenis) throw makeError('Jenis sampah tidak ditemukan.', 404);
+
+        const hargaPerKg = Math.round(toNum(jenis.hargaPerKg));
+        const nilaiSetoran = calcNilai(beratAktualGram, hargaPerKg);
+        const saldoSetelah = toNum(nasabah.saldo) + nilaiSetoran;
+        const stokSetelah = toNum(jenis.stokGram) + beratAktualGram;
+        const idSetoran = getNextNumericId(asArray(setoranRaw), 'idSetoran');
+
+        const setoranRecord = {
+          idSetoran,
+          tanggal: today,
+          createdAt: Date.now(),
+          noRekening: p.noRekening,
+          namaNasabah: nasabah.nama,
+          idJenis: p.idJenis,
+          namaJenis: jenis.namaJenis,
+          kategori: jenis.kategori || '',
+          beratGram: beratAktualGram,
+          hargaPerKg,
+          nilaiSetoran,
+          saldoSetelah,
+          namaPetugas: ctx.nama || ctx.username
+        };
+
+        const updatedPengajuan = {
+          status: 'Disetujui',
+          beratAktualGram,
+          hargaPerKgAktual: hargaPerKg,
+          nilaiAkhir: nilaiSetoran,
+          idSetoran,
+          tanggalProses: today,
+          namaPetugas: ctx.nama || ctx.username,
+          catatanPetugas
+        };
+
+        await Promise.all([
+          rtdb.set(rtdb.ref(`setoran/${idSetoran}`), setoranRecord),
+          rtdb.update(rtdb.ref(`nasabah/${p.noRekening}`), { saldo: saldoSetelah }),
+          rtdb.update(rtdb.ref(`jenis_sampah/${p.idJenis}`), { stokGram: stokSetelah }),
+          rtdb.update(rtdb.ref(`pengajuan_setoran/${id}`), updatedPengajuan)
+        ]);
+
+        return ok(
+          { pengajuan: { ...p, ...updatedPengajuan }, setoran: setoranRecord },
+          `Pengajuan #${id} diverifikasi. Saldo nasabah bertambah & bukti setoran #${idSetoran} dibuat.`
+        );
+      }
+
+      const updated = {
+        status: 'Ditolak',
+        tanggalProses: today,
+        namaPetugas: ctx.nama || ctx.username,
+        catatanPetugas
+      };
+      await rtdb.update(rtdb.ref(`pengajuan_setoran/${id}`), updated);
+      return ok({ ...p, ...updated }, `Pengajuan #${id} ditolak. Saldo dan stok tidak berubah.`);
+    }
+
     // ─── RIWAYAT NASABAH ──────────────────────────────────────────
     if (method === 'GET' && pathname === '/api/riwayat') {
       requireRoles(ctx, ['NASABAH']);
       const myNasabah = await resolveCurrentNasabah(rtdb, ctx);
-      const [setoranRaw, penarikanRaw] = await Promise.all([
+      const [setoranRaw, penarikanRaw, pengajuanRaw] = await Promise.all([
         readNode(rtdb, 'setoran'),
-        readNode(rtdb, 'penarikan')
+        readNode(rtdb, 'penarikan'),
+        readNode(rtdb, 'pengajuan_setoran')
       ]);
 
       const mySetoran = asArray(setoranRaw)
@@ -780,6 +977,10 @@ const API = (() => {
       const myPenarikan = asArray(penarikanRaw)
         .filter((p) => p.noRekening === myNasabah.noRekening)
         .sort((a, b) => toNum(b.idPenarikan) - toNum(a.idPenarikan));
+
+      const myPengajuan = asArray(pengajuanRaw)
+        .filter((p) => p.noRekening === myNasabah.noRekening)
+        .sort((a, b) => toNum(b.idPengajuan) - toNum(a.idPengajuan));
 
       const page = sp.get('page');
       const limit = sp.get('limit');
@@ -791,7 +992,8 @@ const API = (() => {
           saldo: toNum(myNasabah.saldo)
         },
         setoran: paginate(mySetoran, page, limit, false),
-        penarikan: paginate(myPenarikan, page, limit, false)
+        penarikan: paginate(myPenarikan, page, limit, false),
+        pengajuan: paginate(myPengajuan, page, limit, false)
       });
     }
 
@@ -801,17 +1003,21 @@ const API = (() => {
       const from = sp.get('from') || `${monthPrefix}-01`;
       const to = sp.get('to') || today;
 
-      const [jenisRaw, setoranRaw, penjualanRaw, penarikanRaw] = await Promise.all([
+      const [jenisRaw, setoranRaw, penjualanRaw, penarikanRaw, pengajuanRaw] = await Promise.all([
         readNode(rtdb, 'jenis_sampah'),
         readNode(rtdb, 'setoran'),
         readNode(rtdb, 'penjualan'),
-        readNode(rtdb, 'penarikan')
+        readNode(rtdb, 'penarikan'),
+        readNode(rtdb, 'pengajuan_setoran')
       ]);
 
       const jenisList = asArray(jenisRaw).sort((a, b) => toNum(a.idJenis) - toNum(b.idJenis));
       const setoranInRange = asArray(setoranRaw).filter((s) => s.tanggal >= from && s.tanggal <= to);
       const penjualanInRange = asArray(penjualanRaw).filter((p) => p.tanggal >= from && p.tanggal <= to);
       const penarikanInRange = asArray(penarikanRaw).filter(
+        (p) => p.tanggalAjuan >= from && p.tanggalAjuan <= to
+      );
+      const pengajuanInRange = asArray(pengajuanRaw).filter(
         (p) => p.tanggalAjuan >= from && p.tanggalAjuan <= to
       );
 
@@ -856,8 +1062,19 @@ const API = (() => {
         };
       };
 
+      const groupPengajuan = (status) => {
+        const items = pengajuanInRange.filter((p) => p.status === status);
+        return {
+          jumlah: items.length,
+          total: items.reduce((sum, p) => sum + toNum(status === 'Disetujui' ? p.nilaiAkhir : p.estimasiNilai), 0)
+        };
+      };
+
       const hasData =
-        setoranInRange.length > 0 || penjualanInRange.length > 0 || penarikanInRange.length > 0;
+        setoranInRange.length > 0 ||
+        penjualanInRange.length > 0 ||
+        penarikanInRange.length > 0 ||
+        pengajuanInRange.length > 0;
 
       return ok({
         periode: { from, to },
@@ -878,6 +1095,11 @@ const API = (() => {
           disetujui: groupStatus('Disetujui'),
           menunggu: groupStatus('Menunggu'),
           ditolak: groupStatus('Ditolak')
+        },
+        pengajuanSetoran: {
+          disetujui: groupPengajuan('Disetujui'),
+          menunggu: groupPengajuan('Menunggu'),
+          ditolak: groupPengajuan('Ditolak')
         },
         stokSaatIni: jenisList
       });
