@@ -6,6 +6,11 @@ import {
   createUserWithEmailAndPassword,
   signOut
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import {
+  getDatabase,
+  ref,
+  get
+} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyCOlG75exEbk1vJjx4AqWxQOKDGSL5iTTQ",
@@ -21,6 +26,7 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const analytics = getAnalytics(app);
 const auth = getAuth(app);
+const db = getDatabase(app);
 
 // Ubah username menjadi email fiktif otomatis
 function toEmail(username) {
@@ -29,8 +35,13 @@ function toEmail(username) {
 
 // Fungsi global agar bisa dipanggil dari api.js / app.js
 window.firebaseAuth = auth;
+window.firebaseDb = db;
 window.fbLogin = (username, password) =>
   signInWithEmailAndPassword(auth, toEmail(username), password);
 window.fbRegister = (username, password) =>
   createUserWithEmailAndPassword(auth, toEmail(username), password);
 window.fbLogout = () => signOut(auth);
+window.fbGetUserProfile = async (uid) => {
+  const snapshot = await get(ref(db, `users/${uid}`));
+  return snapshot.exists() ? snapshot.val() : null;
+};
