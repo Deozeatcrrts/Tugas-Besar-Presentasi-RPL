@@ -131,7 +131,7 @@ const App = (() => {
     document.getElementById('sidebar-backdrop').classList.add('hidden');
   }
 
-  async function handleLogin(e) {
+async function handleLogin(e) {
     e.preventDefault();
     const form = e.target;
     Utils.clearFormErrors(form);
@@ -149,20 +149,27 @@ const App = (() => {
     const btn = document.getElementById('login-submit-btn');
     btn.disabled = true;
     try {
-      // --- BAGIAN INI YANG DIGANTI KE FIREBASE ---
+      // 1. Login ke Firebase Auth
       const userCredential = await window.fbLogin(username, password);
+      const uid = userCredential.user.uid;
 
-      // Siapkan data user sementara agar showApp() tetap jalan
+      // 2. Ambil profil & role dari Realtime Database (jika tersedia)
+      const profile = window.fbGetUserProfile ? await window.fbGetUserProfile(uid) : null;
+
+      // 3. Ubah role menjadi HURUF BESAR dan simpan ke properti `peran`
+      const rawRole = (profile?.role || profile?.peran || 'NASABAH').toUpperCase();
+
       const userData = {
-        uid: userCredential.user.uid,
-        username: username,
-        nama: username, // nanti bisa diganti nama asli dari Realtime Database
+        uid: uid,
+        username: profile?.username || username,
+        nama: profile?.nama || username,
+        peran: rawRole, // <--- INI yang dicari oleh NAV_CONFIG & showApp()!
+        noRekening: profile?.noRekening || '',
         email: userCredential.user.email
       };
 
       Utils.toast(`Selamat datang, ${userData.nama}!`, 'success');
       showApp(userData);
-      // -------------------------------------------
     } catch (err) {
       alertBox.textContent = 'Username atau password salah';
       alertBox.classList.remove('hidden');
@@ -172,15 +179,15 @@ const App = (() => {
       btn.disabled = false;
     }
   }
+
   async function handleLogout() {
     try {
-      await API.post('/api/auth/logout', {}, { ignoreAuthRedirect: true });
+      if (window.fbLogout) await window.fbLogout();
     } catch (_) {
       // Ignore
     }
     showLogin('Anda telah berhasil keluar.');
   }
-
   async function bootstrap() {
     API.setSessionExpiredHandler((msg) => {
       showLogin(msg || 'Sesi Anda telah berakhir karena tidak aktif selama 15 menit. Silakan login kembali.');
