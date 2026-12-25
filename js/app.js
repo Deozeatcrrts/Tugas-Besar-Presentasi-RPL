@@ -131,7 +131,7 @@ const App = (() => {
     document.getElementById('sidebar-backdrop').classList.add('hidden');
   }
 
-async function handleLogin(e) {
+  async function handleLogin(e) {
     e.preventDefault();
     const form = e.target;
     Utils.clearFormErrors(form);
@@ -148,23 +148,30 @@ async function handleLogin(e) {
 
     const btn = document.getElementById('login-submit-btn');
     btn.disabled = true;
-   try {
-      // 1. Login ke Firebase Auth
+    try {
+      if (!window.fbLogin) {
+        throw new Error('Firebase belum siap. Coba refresh halaman.');
+      }
+
       const userCredential = await window.fbLogin(username, password);
       const uid = userCredential.user.uid;
 
-      // 2. Ambil profil dari Realtime Database (dipisah agar tidak membatalkan login jika RTDB error)
       let profile = null;
       try {
         if (window.fbGetUserProfile) {
           profile = await window.fbGetUserProfile(uid);
+        } else {
+          console.warn('window.fbGetUserProfile belum ada di firebase-config.js');
         }
       } catch (dbErr) {
         console.error('Gagal baca profil RTDB:', dbErr);
       }
 
-      // 3. Samakan nama properti dengan NAV_CONFIG (huruf besar)
-      const rawRole = (profile?.role || profile?.peran || 'NASABAH').toUpperCase();
+      let rawRole = (profile?.role || profile?.peran || '').toUpperCase();
+      if (!NAV_CONFIG[rawRole]) {
+        console.warn('Role tidak ditemukan/tidak valid di RTDB untuk UID:', uid, profile);
+        rawRole = 'NASABAH';
+      }
 
       const userData = {
         uid: uid,
@@ -179,7 +186,6 @@ async function handleLogin(e) {
       showApp(userData);
     } catch (err) {
       console.error('Error login:', err);
-      // Tampilkan pesan error asli, bukan selalu "Username atau password salah"
       alertBox.textContent = err.code || err.message || 'Username atau password salah';
       alertBox.classList.remove('hidden');
       document.getElementById('login-password').value = '';
@@ -187,6 +193,7 @@ async function handleLogin(e) {
     } finally {
       btn.disabled = false;
     }
+  }
 
   async function handleLogout() {
     try {
@@ -196,6 +203,7 @@ async function handleLogin(e) {
     }
     showLogin('Anda telah berhasil keluar.');
   }
+
   async function bootstrap() {
     API.setSessionExpiredHandler((msg) => {
       showLogin(msg || 'Sesi Anda telah berakhir karena tidak aktif selama 15 menit. Silakan login kembali.');
@@ -215,9 +223,8 @@ async function handleLogin(e) {
         document.getElementById('login-alert').classList.add('hidden');
       });
     });
-    
-      showLogin('');
-    }
+
+    showLogin('');
   }
 
   document.addEventListener('DOMContentLoaded', bootstrap);
